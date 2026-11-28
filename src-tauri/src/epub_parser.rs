@@ -237,7 +237,14 @@ fn parse_opf(xml: &[u8]) -> Result<(String, String, Vec<ManifestItem>, Vec<Strin
     let mut spine_ids: Vec<String> = Vec::new();
     for caps in itemref_re.captures_iter(&text) {
         let idref = attr(&caps[1], "idref");
-        if !idref.is_empty() { spine_ids.push(idref); }
+        if idref.is_empty() { continue; }
+        // Check epub:type attribute for frontmatter/backmatter markers.
+        let epub_type = attr(&caps[1], "epub:type");
+        let epub_type_lower = epub_type.to_lowercase();
+        if epub_type_lower.contains("frontmatter") || epub_type_lower.contains("backmatter") {
+            continue;
+        }
+        spine_ids.push(idref);
     }
 
     Ok((title, author, items, spine_ids, cover_href))
