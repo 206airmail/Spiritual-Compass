@@ -567,9 +567,20 @@ fn snippet_around(text: &str, needle_lower: &str) -> Option<String> {
 #[tauri::command]
 pub fn daily_verse(state: State<'_, AppState>) -> Result<Option<DailyVerse>, String> {
     let conn = state.db.lock();
+    // Count available Bibles first.
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM books WHERE category = 'Bibles'", [], |r| r.get(0))
+        .unwrap_or(0);
+    if count == 0 {
+        drop(conn);
+        return Ok(None);
+    }
+
+    // Pick a random Bible book.
+    let offset = fastrand::u64(0..count as u64) as usize;
     let row: Result<(i64, String, String), _> = conn.query_row(
-        "SELECT id, file_path, title FROM books WHERE category = 'Bibles' ORDER BY id LIMIT 1",
-        [],
+        "SELECT id, file_path, title FROM books WHERE category = 'Bibles' LIMIT 1 OFFSET ?",
+        [offset],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     );
     drop(conn);
