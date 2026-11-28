@@ -233,7 +233,8 @@ fn parse_opf(xml: &[u8]) -> Result<(String, String, Vec<ManifestItem>, Vec<Strin
     }
 
     // <itemref> entries in the spine (in document order).
-    let itemref_re = Regex::new(r#"<itemref\b([^>]*)/?>"#).unwrap();
+    // Filter out frontmatter/backmatter items by epub:type or by idref/title patterns.
+    let itemref_re = Regex::new(r#"<itemref([^>]*)/?>"#).unwrap();
     let mut spine_ids: Vec<String> = Vec::new();
     for caps in itemref_re.captures_iter(&text) {
         let idref = attr(&caps[1], "idref");
@@ -242,6 +243,18 @@ fn parse_opf(xml: &[u8]) -> Result<(String, String, Vec<ManifestItem>, Vec<Strin
         let epub_type = attr(&caps[1], "epub:type");
         let epub_type_lower = epub_type.to_lowercase();
         if epub_type_lower.contains("frontmatter") || epub_type_lower.contains("backmatter") {
+            continue;
+        }
+        // Also filter by known frontmatter/backmatter idref names (EPUB 2 books often lack epub:type).
+        let idref_lower = idref.to_lowercase();
+        let is_frontmatter_id = matches!(idref_lower.as_str(),
+            "cover" | "titlepage" | "title-page" | "toc" | "table-of-contents"
+            | "aboutbook" | "copyright" | "copyright-page" | "preface" | "foreword"
+            | "forward" | "acknowledgments" | "dedication" | "epigraph"
+            | "list-of-figures" | "list-of-tables" | "introduction");
+        let is_backmatter_id = matches!(idref_lower.as_str(),
+            "appendix" | "bibliography" | "index" | "colophon" | "abouttheauthor");
+        if is_frontmatter_id || is_backmatter_id {
             continue;
         }
         spine_ids.push(idref);
