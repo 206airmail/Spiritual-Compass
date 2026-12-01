@@ -3,6 +3,8 @@ name: Build
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
   pull_request:
     branches: [main]
 
@@ -36,17 +38,27 @@ jobs:
         run: npm ci
         working-directory: .
 
-      - name: Build Windows installer
+      - name: Build Windows installers
         working-directory: src-tauri
         run: npx tauri build --target x86_64-pc-windows-msvc
 
-      - name: Upload Windows artifacts
+      - name: Upload MSI installer
         uses: actions/upload-artifact@v4
         with:
-          name: windows-build
-          path: |
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          name: windows-msi
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+
+      - name: Upload NSIS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-nsis
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+
+      - name: Upload Windows portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*portable*.exe
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -92,10 +104,36 @@ jobs:
         working-directory: src-tauri
         run: npx tauri build
 
-      - name: Upload Linux artifacts
+      - name: Upload DEB package
         uses: actions/upload-artifact@v4
         with:
-          name: linux-build
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+          name: linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
+
+      - name: Upload AppImage (portable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+
+  create-release:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: releases/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: releases/**/*.exe
+          files: releases/**/*.msi
+          files: releases/**/*.deb
+          files: releases/**/*.AppImage
+          fail_on_unmatched_files: true
+          generate_release_notes: true
