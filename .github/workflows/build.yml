@@ -38,45 +38,15 @@ jobs:
         run: npm ci
         working-directory: .
 
-      - name: Build Windows installers
+      - name: Build Windows app
         working-directory: src-tauri
-        run: npx tauri build --target x86_64-pc-windows-msvc --bundles msi,nsis
+        run: npx tauri build --target x86_64-pc-windows-msvc
 
-      - name: Upload MSI installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-msi
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-
-      - name: Upload NSIS installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-nsis
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-
-      - name: Create Windows portable ZIP
-        working-directory: src-tauri/target/x86_64-pc-windows-msvc/release
-        run: |
-          $zipName = "Spiritual.Compass_Windows_Portable.zip"
-          # Collect all files except those inside the bundle folder (which has installers)
-          $files = Get-ChildItem -File -Recurse | Where-Object { $_.FullName -notmatch '\\bundle\\' }
-          # Create zip with only those files
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [System.IO.Compression.ZipFile]::Open(
-            (Join-Path $PWD $zipName), 'Create'
-          )
-          foreach ($f in $files) {
-            $relPath = $f.FullName.Substring($PWD.Path.Length + 1)
-            $entry = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $relPath, 'Optimal')
-            $entry.ExternalAttributes = 0x20 # mark as non-directory
-          }
-          $zip.Dispose()
-
-      - name: Upload Windows portable
+      - name: Upload Windows portable EXE
         uses: actions/upload-artifact@v4
         with:
           name: windows-portable
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/Spiritual.Compass_Windows_Portable.zip
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/spiritual_compass.exe
 
   build-linux:
     runs-on: ubuntu-22.04
