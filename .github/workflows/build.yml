@@ -42,6 +42,12 @@ jobs:
         working-directory: src-tauri
         run: npx tauri build --target x86_64-pc-windows-msvc
 
+      - name: Upload Windows portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/spiritual_compass.exe
+
       - name: Upload Windows NSIS installer
         uses: actions/upload-artifact@v4
         with:
@@ -126,6 +132,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            releases/windows-portable/spiritual_compass.exe
             releases/windows-nsis/**/*.exe
             releases/windows-msi/**/*.msi
             releases/linux-deb/**/*.deb
