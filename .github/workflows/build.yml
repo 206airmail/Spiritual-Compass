@@ -131,9 +131,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: releases/**/*.exe
-          files: releases/**/*.msi
-          files: releases/**/*.deb
-          files: releases/**/*.AppImage
+          files: |
+            releases/**/*.exe
+            releases/**/*.msi
+            releases/**/*.deb
+            releases/**/*.AppImage
           fail_on_unmatched_files: true
           generate_release_notes: true
