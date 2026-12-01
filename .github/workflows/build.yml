@@ -58,7 +58,19 @@ jobs:
         working-directory: src-tauri/target/x86_64-pc-windows-msvc/release
         run: |
           $zipName = "Spiritual.Compass_Windows_Portable.zip"
-          Compress-Archive -Path bundle\** -DestinationPath $zipName -Force
+          # Collect all files except those inside the bundle folder (which has installers)
+          $files = Get-ChildItem -File -Recurse | Where-Object { $_.FullName -notmatch '\\bundle\\' }
+          # Create zip with only those files
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open(
+            (Join-Path $PWD $zipName), 'Create'
+          )
+          foreach ($f in $files) {
+            $relPath = $f.FullName.Substring($PWD.Path.Length + 1)
+            $entry = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $relPath, 'Optimal')
+            $entry.ExternalAttributes = 0x20 # mark as non-directory
+          }
+          $zip.Dispose()
 
       - name: Upload Windows portable
         uses: actions/upload-artifact@v4
