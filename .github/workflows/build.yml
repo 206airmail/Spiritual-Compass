@@ -42,10 +42,6 @@ jobs:
         working-directory: src-tauri
         run: npx tauri build --target x86_64-pc-windows-msvc --bundles msi,nsis
 
-      - name: Build Windows portable
-        working-directory: src-tauri
-        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.portable.conf.json
-
       - name: Upload MSI installer
         uses: actions/upload-artifact@v4
         with:
@@ -57,12 +53,6 @@ jobs:
         with:
           name: windows-nsis
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-
-      - name: Upload Windows portable
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-portable
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*portable*.exe
 
   build-linux:
     runs-on: ubuntu-22.04

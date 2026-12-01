@@ -1,7 +1,0 @@
-{
-  "bundle": {
-    "nsis": {
-      "portable": true
-    }
-  }
-}
