@@ -12,7 +12,7 @@ function tiltFor(id: number): number {
   return (frac - 0.5) * 2.4; // ~ -1.2deg .. +1.2deg
 }
 
-export function BookCard({ book, onOpen, onDeleted }: { book: BookWithProgress; onOpen: () => void; onDeleted?: () => void }) {
+export function BookCard({ book, onOpen, onDeleted, isFocused, onFocus }: { book: BookWithProgress; onOpen: () => void; onDeleted?: () => void; isFocused?: boolean; onFocus?: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -47,14 +47,22 @@ export function BookCard({ book, onOpen, onDeleted }: { book: BookWithProgress; 
       <button
         type="button"
         onClick={onOpen}
+        tabIndex={0}
+        onFocus={onFocus}
         className="shelf-book"
-        style={{ "--tilt": `${tilt}deg` } as CSSProperties}
+        style={{ "--tilt": `${tilt}deg`, ...(isFocused ? { outline: "2px solid var(--accent)" } : {}) } as CSSProperties}
         title={book.title}
         aria-label={`Open ${book.title}`}
       >
         <div className="shelf-cover">
           {coverSrc ? (
-            <img src={coverSrc} alt="" className="h-full w-full object-cover" />
+            <div className="h-full w-full object-cover" style={{ background: "var(--bg-elevated)" }}>
+              <img
+                src={coverSrc}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+            </div>
           ) : (
             <span className="shelf-fallback" aria-hidden="true">📕</span>
           )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { BookWithProgress, Category, SearchHit, DailyVerse } from "../../types";
@@ -21,13 +21,14 @@ const FILTER_ICONS: Record<Filter, string> = {
 // Books per shelf row — each row is rendered as books standing on a plank.
 const PER_SHELF = 6;
 
-export function LibraryView({ onOpenBook, onOpenAt }: {
+export function LibraryView({ books, onBookChanged, onOpenBook, onOpenAt }: {
+  books: BookWithProgress[];
+  onBookChanged: () => void;
   onOpenBook: (b: BookWithProgress) => void;
   onOpenAt?: (b: BookWithProgress, chapterIndex: number) => void;
 }) {
   const { theme, setTheme } = useTheme();
-  const [books, setBooks] = useState<BookWithProgress[]>([]);
-  const [filter, setFilter] = useState<Filter>("EGW Library");
+  const [filter, setFilter] = useState<Filter>(() => "EGW Library");
   const [search, setSearch] = useState("");
   const [importing, setImporting] = useState(false);
 
@@ -37,37 +38,37 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
 
   // Full-text search results (null = not currently searching).
   const [hits, setHits] = useState<SearchHit[] | null>(null);
+  // Search result cache (query -> results) to avoid repeated backend calls.
+  const searchCacheRef = useRef<Map<string, SearchHit[]>>(new Map());
+  // Keyboard navigation for book cards.
+  const [focusedBookId, setFocusedBookId] = useState<number | null>(null);
 
-  // Last-read book id (from settings KV) — drives the "Continue reading" card.
-  const [lastReadId, setLastReadId] = useState<number | null>(null);
 
   // Today's daily verse (from the backend deterministic pick).
   const [daily, setDaily] = useState<DailyVerse | null>(null);
 
   const isSearching = search.trim().length > 0;
 
-  const load = useCallback(async () => {
-    try {
-      // Load every book so sidebar filtering and full-text search (which spans
-      // all categories) keep working; the visible grid filters by category.
-      const rows: BookWithProgress[] = await invoke("list_books", { category: undefined, search: null });
-      setBooks(rows);
-    } catch (e) {
-      console.error("failed to list books", e);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  // Load the last-read book id once on mount.
+  // Restore last-used category filter from settings.
   useEffect(() => {
-    invoke<string | null>("get_setting", { key: "lastBookId" })
-      .then((v) => {
-        const n = v ? parseInt(v, 10) : NaN;
-        setLastReadId(Number.isFinite(n) ? n : null);
+    invoke<string>("get_setting", { key: "lastFilter" })
+      .then((saved: string) => {
+        if (CATEGORIES.includes(saved as Filter)) setFilter(saved as Filter);
       })
-      .catch(() => setLastReadId(null));
+      .catch(() => {});
   }, []);
+
+  // Persist category filter whenever it changes (skip the initial mount
+  // so we don't overwrite the saved value with the default "EGW Library").
+  const hasLoaded = useRef(false);
+
+  useEffect(() => {
+    if (hasLoaded.current) {
+      invoke("set_setting", { key: "lastFilter", value: filter }).catch(() => {});
+    } else {
+      hasLoaded.current = true;
+    }
+  }, [filter]);
 
   // Fetch today's daily verse once on mount.
   useEffect(() => {
@@ -76,17 +77,6 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
       .catch(() => setDaily(null));
   }, []);
 
-  // If the last-read book was deleted, clear the setting.
-  useEffect(() => {
-    if (lastReadId == null || books.length === 0) return;
-    if (!books.some((b) => b.id === lastReadId)) {
-      invoke("set_setting", { key: "lastBookId", value: "" }).catch(() => {});
-      setLastReadId(null);
-    }
-  }, [books, lastReadId]);
-
-  const lastRead = lastReadId != null ? books.find((b) => b.id === lastReadId) ?? null : null;
-
   // Run full-text search as the user types (debounced).
   useEffect(() => {
     if (!isSearching) { setHits(null); return; }
@@ -94,13 +84,16 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
     let cancelled = false;
     const t = setTimeout(async () => {
       try {
+        const cached = searchCacheRef.current.get(q);
+        if (cached) { if (!cancelled) setHits(cached); return; }
         const res: SearchHit[] = await invoke("search_books", { query: q });
+        searchCacheRef.current.set(q, res);
         if (!cancelled) setHits(res);
       } catch (e) {
         console.error("search failed", e);
         if (!cancelled) setHits([]);
       }
-    }, 180);
+    }, 400);
     return () => { cancelled = true; clearTimeout(t); };
   }, [search, isSearching]);
 
@@ -118,6 +111,31 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
     return rows;
   }, [visible]);
 
+  // Keyboard navigation: arrow keys move focus between books, Enter opens, Escape clears search.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape" && search) { setSearch(""); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const allIds = visible.map(b => b.id);
+      if (!allIds.length) return;
+      e.preventDefault();
+      if (e.key === "ArrowDown") {
+        const idx = allIds.indexOf(focusedBookId ?? -1);
+        setFocusedBookId(allIds[Math.min(idx + 1, allIds.length - 1)]);
+      } else if (e.key === "ArrowUp") {
+        const idx = allIds.indexOf(focusedBookId ?? 0);
+        setFocusedBookId(allIds[Math.max(idx - 1, 0)]);
+      } else if (e.key === "Enter" && focusedBookId != null) {
+        const book = books.find(b => b.id === focusedBookId);
+        if (book) onOpenBook(book);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visible, books, focusedBookId, search, onOpenBook]);
+
   async function pickFiles() {
     const selected: string | string[] | null = await open({
       multiple: true,
@@ -132,7 +150,7 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
     try {
       setImporting(true);
       await invoke("import_epubs", { paths: pendingPaths, category: pickCategory });
-      await load();
+      await onBookChanged();
       // Jump to the chosen category so the user sees their books land there.
       setFilter(pickCategory);
     } catch (e) {
@@ -218,28 +236,12 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
                   <span className="devotion-card-eyebrow">Daily verse</span>
                   <span className="devotion-card-text">{daily.text}</span>
                   <span className="devotion-card-ref">
-                    {daily.book_name} {daily.chapter_no}:{daily.verse_number}
+                    {daily.book_name} {daily.chapter_no}:{daily.verse_number} — {daily.book_title}
                   </span>
                 </span>
               </button>
             );
           })()}
-          {!isSearching && lastRead && (
-            <button
-              onClick={() => onOpenBook(lastRead)}
-              className="continue-card themed-surface"
-              title={`Continue reading "${lastRead.title}"`}
-            >
-              <span className="continue-card-icon" aria-hidden="true">📖</span>
-              <span className="continue-card-body">
-                <span className="continue-card-eyebrow">Continue reading</span>
-                <span className="continue-card-title" title={lastRead.title}>{lastRead.title}</span>
-              </span>
-              {lastRead.percent != null && lastRead.percent > 0 && (
-                <span className="continue-card-progress">{Math.round(lastRead.percent)}%</span>
-              )}
-            </button>
-          )}
           {isSearching ? (
             hits === null ? (
               <p className="text-sm py-10 text-center" style={{ color: "var(--text-muted)" }}>Searching…</p>
@@ -259,7 +261,7 @@ export function LibraryView({ onOpenBook, onOpenAt }: {
                 >
                   <div className="shelf-row">
                     {row.map((b) => (
-                      <BookCard key={b.id} book={b} onOpen={() => onOpenBook(b)} onDeleted={load} />
+                      <BookCard key={b.id} book={b} onOpen={() => onOpenBook(b)} onDeleted={onBookChanged} isFocused={focusedBookId === b.id} onFocus={() => setFocusedBookId(b.id)} />
                     ))}
                   </div>
                   <div className="shelf-plank" aria-hidden="true" />

@@ -7,6 +7,12 @@ interface SelectedText {
   verse: number | null;
 }
 
+interface ChapterInfo {
+  index: number;
+  title: string;
+  href: string;
+}
+
 export function NotesDrawer({
   bookId,
   open,
@@ -33,6 +39,7 @@ export function NotesDrawer({
 }) {
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
+  const [chapters, setChapters] = useState<ChapterInfo[]>([]);
   const [noteText, setNoteText] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,9 +52,11 @@ export function NotesDrawer({
     Promise.all([
       invoke<Highlight[]>("list_highlights", { bookId }).catch(() => []),
       invoke<Note[]>("list_notes", { bookId }).catch(() => []),
-    ]).then(([h, n]) => {
+      invoke<ChapterInfo[]>("get_chapters", { bookId }).catch(() => []),
+    ]).then(([h, n, chapters]) => {
       setHighlights(h);
       setNotes(n);
+      setChapters(chapters);
     });
   }, [open, bookId]);
 
@@ -108,6 +117,11 @@ export function NotesDrawer({
     }
   }
 
+  function getChapterTitle(index: number): string {
+    const chapter = chapters.find(c => c.index === index);
+    return chapter ? chapter.title : `Chapter ${index + 1}`;
+  }
+
   function jump(item: { chapter_index: number; scroll_offset: number; verse_number: number | null }) {
     onClose();
     onJump(item.chapter_index, item.scroll_offset, item.verse_number);
@@ -145,7 +159,7 @@ export function NotesDrawer({
                 <button onClick={() => jump(e)} className="w-full text-left">
                   <p className="text-xs leading-tight flex items-center gap-1.5" style={{ color: "var(--text-muted)" }}>
                     <span>{e.kind === "highlight" ? "🖊" : "📝"}</span>
-                    <span>Chapter {e.chapter_index + 1}</span>
+                    <span>{getChapterTitle(e.chapter_index)}</span>
                     {e.verse_number != null && <span>· v{e.verse_number}</span>}
                     <span>· {new Date(e.created_at).toLocaleDateString()}</span>
                   </p>

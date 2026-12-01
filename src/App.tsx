@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LibraryView } from "./components/Library/LibraryView";
 import { ReaderView } from "./components/Reader/ReaderView";
@@ -14,15 +14,31 @@ export default function App() {
   const [openBook, setOpenBook] = useState<BookWithProgress | null>(null);
   // When set, the reader opens at this chapter instead of the saved position.
   const [initialChapter, setInitialChapter] = useState<number | null>(null);
+  // Lifted books state — persists across unmount/remount when navigating to/from reader.
+  const [books, setBooks] = useState<BookWithProgress[]>([]);
+
+  const loadBooks = useCallback(async () => {
+    try {
+      const rows: BookWithProgress[] = await invoke("list_books", { category: undefined, search: null });
+      setBooks(rows);
+    } catch (e) {
+      console.error("failed to list books", e);
+    }
+  }, []);
+
+  // Load books once on first mount.
+  useEffect(() => { void loadBooks(); }, [loadBooks]);
 
   return openBook ? (
     <ReaderView
       book={openBook}
       initialChapter={initialChapter}
-      onBack={() => { setOpenBook(null); setInitialChapter(null); }}
+      onBack={() => { loadBooks(); setOpenBook(null); setInitialChapter(null); }}
     />
   ) : (
     <LibraryView
+      books={books}
+      onBookChanged={loadBooks}
       onOpenBook={(b) => { setInitialChapter(null); setOpenBook(b); rememberLastRead(b); }}
       onOpenAt={(b, ch) => { setInitialChapter(ch); setOpenBook(b); rememberLastRead(b); }}
     />

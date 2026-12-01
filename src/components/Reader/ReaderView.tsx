@@ -74,12 +74,18 @@ export function ReaderView({ book, initialChapter, onBack }: {
     let cancelled = false;
     (async () => {
       try {
-        const [ch, progress] = await Promise.all([
+        const [ch, progress, firstHtml] = await Promise.all([
           invoke<ChapterInfo[]>("get_chapters", { bookId: book.id }),
           invoke<ReadingProgress | null>("get_progress", { bookId: book.id }).catch(() => null),
+          invoke<string>("get_chapter_html", { bookId: book.id, chapterIndex: 0 }).catch(() => ""),
         ]);
+        console.log(`[loadProgress] book=${book.id} progress=`, progress);
         if (cancelled) return;
         setChapters(ch);
+        if (firstHtml) {
+          cacheRef.current.set(0, firstHtml);
+          setHtml(firstHtml);
+        }
 
         // Bibles get the Book/Chapter/Verse navigator.
         if (book.category === "Bibles") {
@@ -89,14 +95,19 @@ export function ReaderView({ book, initialChapter, onBack }: {
         }
 
         // A search result can ask us to open at a specific chapter.
-        const start = initialChapter != null
-          ? Math.min(initialChapter, ch.length - 1)
-          : progress ? Math.min(progress.chapter_index, ch.length - 1) : 0;
+        const start = ch.length === 0
+          ? 0
+          : initialChapter != null
+            ? Math.min(initialChapter, ch.length - 1)
+            : progress
+              ? Math.min(Math.max(progress.chapter_index, 0), ch.length - 1)
+              : 0;
         // Remember the saved position so the restore effect below can scroll to it.
         pendingRestoreRef.current = initialChapter != null || !progress
           ? null
           : { chapterIndex: start, scrollOffset: progress.scroll_offset };
         setChapterIndex(start);
+        setLoading(false);
       } catch (e) {
         console.error(e);
         setError(String(e));
@@ -114,6 +125,21 @@ export function ReaderView({ book, initialChapter, onBack }: {
     window.addEventListener("mousedown", onMouseDown);
     return () => window.removeEventListener("mousedown", onMouseDown);
   }, [onBack]);
+
+  // Keyboard: left/right arrows turn pages.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        go(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        go(-1);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [go]);
 
   // Remember page selections for highlighting (only when the selection is inside the reader).
   useEffect(() => {
@@ -148,7 +174,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
 
   // Load chapter HTML whenever the index changes (served from cache when possible).
   useEffect(() => {
-    if (chapters.length === 0) return;
+    if (chapters.length === 0 || chapterIndex < 0 || chapterIndex >= chapters.length) return;
     let cancelled = false;
     const cached = cacheRef.current.get(chapterIndex);
     if (cached != null) {
@@ -237,13 +263,15 @@ export function ReaderView({ book, initialChapter, onBack }: {
 
   function saveProgress() {
     const total = chapters.length || 1;
-    const percent = Math.round(((chapterIndex + scrollFraction()) / total) * 100);
+    const safeChapter = Math.max(0, Math.min(chapterIndex, chapters.length - 1));
+    const percent = Math.round(((safeChapter + scrollFraction()) / total) * 100);
+    console.log(`[saveProgress] book=${book.id} ch=${safeChapter}/${chapters.length - 1} pct=${percent}`);
     invoke("save_progress", {
       bookId: book.id,
-      chapterIndex,
+      chapterIndex: safeChapter,
       scrollOffset: scrollFraction(),
       percent,
-    }).catch(() => {});
+    }).then(() => console.log(`[saveProgress] ok book=${book.id} pct=${percent}`)).catch((e) => console.error("save_progress failed", e));
   }
 
   // Explicit leave: persist the current position, then go back.
@@ -385,8 +413,9 @@ export function ReaderView({ book, initialChapter, onBack }: {
           onPointerCancel={onPointerCancel}
         >
           {loading ? (
-            <div className="h-full flex items-center justify-center text-sm" style={{ color: "var(--text-muted)" }}>
-              Loading…
+            <div className="h-full flex flex-col items-center justify-center gap-3" style={{ color: "var(--text-muted)" }}>
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              <p className="text-xs">Loading chapter...</p>
             </div>
           ) : error ? (
             <div className="h-full flex items-center justify-center px-8 text-center">

@@ -315,6 +315,7 @@ body {
   background: rgba(0, 0, 0, 0.45);
   overflow: hidden;
   pointer-events: none;
+  z-index: 1;
 }
 
 .shelf-progress > span {

@@ -9,6 +9,12 @@ interface BookmarkRow {
   created_at: string;
 }
 
+interface ChapterInfo {
+  index: number;
+  title: string;
+  href: string;
+}
+
 export function BookmarkDrawer({
   bookId,
   open,
@@ -24,18 +30,28 @@ export function BookmarkDrawer({
   onAdd: () => Promise<void>;
 }) {
   const [items, setItems] = useState<BookmarkRow[]>([]);
+  const [chapters, setChapters] = useState<ChapterInfo[]>([]);
 
   useEffect(() => {
     if (!open) return;
-    invoke<BookmarkRow[]>("list_bookmarks", { bookId })
-      .then(setItems)
-      .catch((e) => console.error("failed to list bookmarks", e));
+    Promise.all([
+      invoke<BookmarkRow[]>("list_bookmarks", { bookId }),
+      invoke<ChapterInfo[]>("get_chapters", { bookId })
+    ]).then(([bookmarks, chapters]) => {
+      setItems(bookmarks);
+      setChapters(chapters);
+    }).catch((e) => console.error("failed to list bookmarks or chapters", e));
   }, [open, bookId]);
 
   async function add() {
     await onAdd();
     const rows: BookmarkRow[] = await invoke("list_bookmarks", { bookId });
     setItems(rows);
+  }
+
+  function getChapterTitle(index: number): string {
+    const chapter = chapters.find(c => c.index === index);
+    return chapter ? chapter.title : `Chapter ${index + 1}`;
   }
 
   if (!open) return null;
@@ -65,7 +81,7 @@ export function BookmarkDrawer({
             items.map((b) => (
               <div key={b.id} className="group flex items-center gap-2 rounded-lg px-3 py-2 themed-surface" style={{ background: "var(--bg)" }}>
                 <button onClick={() => onJump(b.chapter_index, b.scroll_offset)} className="flex-1 text-left">
-                  <p className="text-sm leading-tight">Chapter {b.chapter_index + 1}</p>
+                  <p className="text-sm leading-tight">{getChapterTitle(b.chapter_index)}</p>
                   <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
                     {new Date(b.created_at).toLocaleString()}
                   </p>

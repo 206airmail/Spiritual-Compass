@@ -234,7 +234,7 @@ fn parse_opf(xml: &[u8]) -> Result<(String, String, Vec<ManifestItem>, Vec<Strin
 
     // <itemref> entries in the spine (in document order).
     // Filter out frontmatter/backmatter items by epub:type or by idref/title patterns.
-    let itemref_re = Regex::new(r#"<itemref([^>]*)/?>"#).unwrap();
+    let itemref_re = Regex::new(r#"<itemref\b([^>]*)/?>"#).unwrap();
     let mut spine_ids: Vec<String> = Vec::new();
     for caps in itemref_re.captures_iter(&text) {
         let idref = attr(&caps[1], "idref");

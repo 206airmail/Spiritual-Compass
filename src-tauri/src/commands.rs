@@ -2,7 +2,6 @@
 
 use std::cmp::Ordering;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use tauri::State;
@@ -611,13 +610,9 @@ pub fn daily_verse(state: State<'_, AppState>) -> Result<Option<DailyVerse>, Str
         return Ok(None);
     }
 
-    // One deterministic pick per day (days-since-epoch as the seed).
-    let days = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / 86_400;
-    let (flat_idx, book_name, chapter_no, verse_number, text) = &candidates[(days as usize) % candidates.len()];
+    // Random pick each time the daily verse is requested.
+    let idx = fastrand::usize((0)..candidates.len());
+    let (flat_idx, book_name, chapter_no, verse_number, text) = &candidates[idx];
     Ok(Some(DailyVerse {
         book_id,
         book_title,
