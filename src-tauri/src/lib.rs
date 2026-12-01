@@ -23,11 +23,7 @@ pub fn run() {
             if let Err(e) = commands::seed_library_if_empty(&db, &data_dir) {
                 eprintln!("could not seed embedded library: {}", e);
             }
-            app.manage(AppState {
-                db,
-                data_dir,
-                bibles: std::sync::Mutex::new(std::collections::HashMap::new()),
-            });
+            app.manage(AppState::new(db, data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

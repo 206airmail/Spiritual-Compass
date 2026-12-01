@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { invokeSerial } from "../../ipc";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BookWithProgress, ReadingProgress } from "../../types";
 import { useTheme } from "../../theme/ThemeProvider";
 import { TEXT_COLOR_ORDER } from "../../theme/ThemeProvider";
@@ -28,6 +30,9 @@ export function ReaderView({ book, initialChapter, onBack }: {
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
   const [chapterIndex, setChapterIndex] = useState(0);
   const [html, setHtml] = useState("");
+  // Which chapter `html` belongs to. Scroll restores and jumps wait until this
+  // matches `chapterIndex`, so they never measure the previous chapter's page.
+  const [htmlIndex, setHtmlIndex] = useState(-1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +54,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
   // Remembered page selection (text + verse) for highlighting.
   const selectionRef = useRef<{ text: string; verse: number | null } | null>(null);
   // Scroll offset to apply once a cross-chapter jump target renders.
-  const pendingScrollRef = useRef<number | null>(null);
+  // Tagged with its chapter so it is never applied to a different page.
+  const pendingScrollRef = useRef<{ chapter: number; off: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoreDoneRef = useRef(false);
   // Saved position from the mount effect, applied by the restore effect once
@@ -85,6 +91,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
         if (firstHtml) {
           cacheRef.current.set(0, firstHtml);
           setHtml(firstHtml);
+          setHtmlIndex(0);
         }
 
         // Bibles get the Book/Chapter/Verse navigator.
@@ -126,9 +133,11 @@ export function ReaderView({ book, initialChapter, onBack }: {
     return () => window.removeEventListener("mousedown", onMouseDown);
   }, [onBack]);
 
-  // Keyboard: left/right arrows turn pages.
+  // Keyboard: left/right arrows turn pages (but not while typing, e.g. a note).
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       if (e.key === "ArrowRight") {
         e.preventDefault();
         go(1);
@@ -179,6 +188,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
     const cached = cacheRef.current.get(chapterIndex);
     if (cached != null) {
       setHtml(cached);
+      setHtmlIndex(chapterIndex);
+      setError(null);
       setLoading(false);
       preloadNeighbors(chapterIndex);
       return;
@@ -189,6 +200,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
         if (cancelled) return;
         cacheRef.current.set(chapterIndex, h);
         setHtml(h);
+        setHtmlIndex(chapterIndex);
+        setError(null);
         preloadNeighbors(chapterIndex);
       })
       .catch((e) => { if (!cancelled) setError(String(e)); })
@@ -208,8 +221,9 @@ export function ReaderView({ book, initialChapter, onBack }: {
   }
 
   // Restore the saved scroll offset after the first chapter renders.
+  const pageReady = !loading && htmlIndex === chapterIndex;
   useEffect(() => {
-    if (restoreDoneRef.current || loading) return;
+    if (restoreDoneRef.current || !pageReady) return;
     const restore = pendingRestoreRef.current;
     if (!restore) return;
     if (restore.chapterIndex !== chapterIndex) return;
@@ -218,22 +232,27 @@ export function ReaderView({ book, initialChapter, onBack }: {
     restoreDoneRef.current = true;
     const max = Math.max(0, el.scrollHeight - el.clientHeight);
     el.scrollTop = restore.scrollOffset * max;
-  }, [loading, chapterIndex, book.id]);
+  }, [pageReady, chapterIndex, book.id]);
 
-  // Apply a pending cross-chapter jump offset once the chapter renders.
+  // Apply a pending cross-chapter jump offset once the target chapter renders.
   useEffect(() => {
-    if (loading || pendingScrollRef.current == null) return;
+    const pending = pendingScrollRef.current;
+    if (pending == null) return;
+    // The reader moved away from the jump's target before it rendered: drop it,
+    // so returning to that chapter later does not reapply a stale offset.
+    if (pending.chapter !== chapterIndex) { pendingScrollRef.current = null; return; }
+    if (!pageReady) return;
     const el = scrollRef.current;
     if (!el) return;
-    const off = pendingScrollRef.current;
+    const off = pending.off;
     pendingScrollRef.current = null;
     const max = Math.max(1, el.scrollHeight - el.clientHeight);
     el.scrollTop = off * max;
-  }, [loading, chapterIndex]);
+  }, [pageReady, chapterIndex]);
 
   // Persist reader settings.
-  useEffect(() => { invoke("set_setting", { key: "fontSize", value: String(fontSize) }).catch(() => {}); }, [fontSize]);
-  useEffect(() => { invoke("set_setting", { key: "lineHeight", value: String(lineHeight) }).catch(() => {}); }, [lineHeight]);
+  useEffect(() => { invokeSerial("set_setting", { key: "fontSize", value: String(fontSize) }).catch(() => {}); }, [fontSize]);
+  useEffect(() => { invokeSerial("set_setting", { key: "lineHeight", value: String(lineHeight) }).catch(() => {}); }, [lineHeight]);
 
   // Load persisted reader settings.
   useEffect(() => {
@@ -252,7 +271,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
   // explicit leave) uses the current position, not a stale closure.
   const saveRef = useRef(saveProgress);
   saveRef.current = saveProgress;
-  const saveProgressNow = useCallback(() => { saveRef.current(); }, []);
+  const saveProgressNow = useCallback(() => saveRef.current(), []);
 
   // Autosave progress every ~5s while reading.
   useEffect(() => {
@@ -261,12 +280,28 @@ export function ReaderView({ book, initialChapter, onBack }: {
     return () => clearInterval(id);
   }, [chapters.length]);
 
-  function saveProgress() {
-    const total = chapters.length || 1;
+  // Save progress when the window is closed, not just on the 5 s timer.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    getCurrentWindow()
+      .onCloseRequested(async () => { await saveRef.current(); })
+      .then((fn) => { if (disposed) fn(); else unlisten = fn; })
+      .catch(() => {});
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
+
+  function saveProgress(): Promise<void> {
+    // Nothing to save until the book's chapters are known, or while a chapter is
+    // still loading (the scroll position would belong to no real page and
+    // would overwrite the last good save).
+    // A page-turn slide also resets the scroll to 0 mid-animation, so skip then too.
+    if (chapters.length === 0 || !pageReady || turnBusyRef.current) return Promise.resolve();
+    const total = chapters.length;
     const safeChapter = Math.max(0, Math.min(chapterIndex, chapters.length - 1));
     const percent = Math.round(((safeChapter + scrollFraction()) / total) * 100);
     console.log(`[saveProgress] book=${book.id} ch=${safeChapter}/${chapters.length - 1} pct=${percent}`);
-    invoke("save_progress", {
+    return invokeSerial("save_progress", {
       bookId: book.id,
       chapterIndex: safeChapter,
       scrollOffset: scrollFraction(),
@@ -276,8 +311,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
 
   // Explicit leave: persist the current position, then go back.
   function leave() {
-    saveProgressNow();
-    onBack();
+    // Wait for the save so the library's refresh shows the new progress.
+    void saveProgressNow().finally(onBack);
   }
 
   async function go(delta: number) {
@@ -310,6 +345,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
       // overlay, so nothing jumps when the slide unmounts.
       setChapterIndex(slide.inIndex);
       setHtml(slide.inHtml);
+      setHtmlIndex(slide.inIndex);
     }
     setSlide(null);
   }
@@ -364,11 +400,11 @@ export function ReaderView({ book, initialChapter, onBack }: {
 
   // Scroll to the requested verse once its HTML is rendered.
   useEffect(() => {
-    if (pendingVerse == null || loading) return;
+    if (pendingVerse == null || !pageReady) return;
     const v = document.querySelector(`.bible-vnum[data-verse="${pendingVerse}"]`);
     if (v) v.scrollIntoView({ block: "center" });
     setPendingVerse(null);
-  }, [html, pendingVerse, loading]);
+  }, [html, pendingVerse, pageReady]);
 
   async function addBookmarkAtCurrent() {
     await invoke("add_bookmark", {
@@ -500,7 +536,12 @@ export function ReaderView({ book, initialChapter, onBack }: {
         onJump={jumpTo}
       />
       <BookmarkDrawer bookId={book.id} open={bookmarksOpen} onClose={() => setBookmarksOpen(false)} onAdd={addBookmarkAtCurrent} onJump={(ch, off) => {
-        if (ch !== chapterIndex) setChapterIndex(ch);
+        if (ch !== chapterIndex) {
+          // Apply the offset once the target chapter has rendered, not to this one.
+          pendingScrollRef.current = { chapter: ch, off };
+          setChapterIndex(ch);
+          return;
+        }
         requestAnimationFrame(() => {
           const el = scrollRef.current;
           if (!el) return;
@@ -528,7 +569,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
               el.scrollTop = off * max;
             });
           } else {
-            pendingScrollRef.current = off;
+            pendingScrollRef.current = { chapter: ch, off };
           }
         }}
       />
