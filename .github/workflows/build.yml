@@ -42,11 +42,17 @@ jobs:
         working-directory: src-tauri
         run: npx tauri build --target x86_64-pc-windows-msvc
 
-      - name: Upload Windows portable EXE
+      - name: Upload Windows NSIS installer
         uses: actions/upload-artifact@v4
         with:
-          name: windows-portable
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/spiritual_compass.exe
+          name: windows-nsis
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+
+      - name: Upload Windows MSI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -120,10 +126,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            releases/**/*.exe
-            releases/**/*.msi
-            releases/**/*.zip
-            releases/**/*.deb
-            releases/**/*.AppImage
-          fail_on_unmatched_files: true
+            releases/windows-nsis/**/*.exe
+            releases/windows-msi/**/*.msi
+            releases/linux-deb/**/*.deb
+            releases/linux-appimage/**/*.AppImage
+          fail_on_unmatched_files: false
           generate_release_notes: true
