@@ -40,7 +40,11 @@ jobs:
 
       - name: Build Windows installers
         working-directory: src-tauri
-        run: npx tauri build --target x86_64-pc-windows-msvc
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles msi,nsis
+
+      - name: Build Windows portable
+        working-directory: src-tauri
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles portable
 
       - name: Upload MSI installer
         uses: actions/upload-artifact@v4
@@ -102,7 +106,7 @@ jobs:
 
       - name: Build Linux packages
         working-directory: src-tauri
-        run: npx tauri build
+        run: npx tauri build --bundles deb,appimage
 
       - name: Upload DEB package
         uses: actions/upload-artifact@v4
