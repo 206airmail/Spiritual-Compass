@@ -54,6 +54,18 @@ jobs:
           name: windows-nsis
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
 
+      - name: Create Windows portable ZIP
+        working-directory: src-tauri/target/x86_64-pc-windows-msvc/release
+        run: |
+          $zipName = "Spiritual.Compass_Windows_Portable.zip"
+          Compress-Archive -Path bundle\** -DestinationPath $zipName -Force
+
+      - name: Upload Windows portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/Spiritual.Compass_Windows_Portable.zip
+
   build-linux:
     runs-on: ubuntu-22.04
     steps:
@@ -128,6 +140,7 @@ jobs:
           files: |
             releases/**/*.exe
             releases/**/*.msi
+            releases/**/*.zip
             releases/**/*.deb
             releases/**/*.AppImage
           fail_on_unmatched_files: true
