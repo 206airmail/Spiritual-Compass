@@ -120,6 +120,8 @@ pub fn sanitize_html(html: &str) -> String {
     let mut b = ammonia::Builder::default();
     b.add_tags(&["section", "main"])
         .add_generic_attributes(&["class", "id", "style", "dir"])
+        // EPUB 2 books mark link targets with <a name="..."> instead of id.
+        .add_tag_attributes("a", &["name"])
         .add_url_schemes(&["data"])
         // The page <title> would otherwise survive as stray visible text.
         .add_clean_content_tags(&["title"]);
@@ -441,6 +443,7 @@ mod tests {
             <h1 class="c" id="x">Chapter</h1>
             <img src="data:image/png;base64,AAAA" onerror="alert(1)">
             <a href="javascript:alert(1)">bad</a>
+            <a name="n1">target</a>
             <script>alert(2)</script>
             <p style="text-align:center" onclick="alert(3)">Text</p></body></html>"#;
         let out = sanitize_html(html);
@@ -450,6 +453,7 @@ mod tests {
         assert!(out.contains("data:image/png;base64,AAAA"), "inlined image dropped: {out}");
         assert!(out.contains(r#"class="c""#) && out.contains(r#"id="x""#), "class/id dropped: {out}");
         assert!(out.contains("text-align:center"), "inline style dropped: {out}");
+        assert!(out.contains(r#"name="n1""#), "link target name dropped: {out}");
         assert!(!out.contains(">T<"), "page title leaked as text: {out}");
     }
 

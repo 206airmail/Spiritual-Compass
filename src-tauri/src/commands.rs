@@ -22,11 +22,19 @@ pub struct AppState {
     pub bibles: Mutex<HashMap<i64, Arc<Vec<bible::Book>>>>,
     /// Spine chapter lists, cached per book id so page turns never re-parse the EPUB.
     pub chapters: Mutex<HashMap<i64, Arc<Vec<epub_parser::Chapter>>>>,
+    /// True until the background first-launch seeding check has finished.
+    pub seeding: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
     pub fn new(db: Db, data_dir: PathBuf) -> Self {
-        Self { db, data_dir, bibles: Mutex::default(), chapters: Mutex::default() }
+        Self {
+            db,
+            data_dir,
+            bibles: Mutex::default(),
+            chapters: Mutex::default(),
+            seeding: std::sync::atomic::AtomicBool::new(true),
+        }
     }
 
     /// Drop cached parse results for a book whose file or category changed.
@@ -204,6 +212,14 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 // ---------------------------------------------------------------------------
 // Books
 // ---------------------------------------------------------------------------
+
+/// Whether first-launch seeding is still running. Deliberately synchronous: it
+/// runs on the main thread, so it answers at once even while other (async)
+/// commands are parked on worker threads waiting for the DB lock seeding holds.
+#[tauri::command]
+pub fn library_seeding(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.seeding.load(std::sync::atomic::Ordering::SeqCst))
+}
 
 fn fetch_books(conn: &rusqlite::Connection) -> Result<Vec<BookWithProgress>, String> {
     let mut stmt = conn.prepare(

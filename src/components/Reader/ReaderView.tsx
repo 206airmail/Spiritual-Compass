@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { invokeSerial } from "../../ipc";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { BookWithProgress, ReadingProgress } from "../../types";
 import { useTheme } from "../../theme/ThemeProvider";
 import { TEXT_COLOR_ORDER } from "../../theme/ThemeProvider";
@@ -55,7 +56,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
   const selectionRef = useRef<{ text: string; verse: number | null } | null>(null);
   // Scroll offset to apply once a cross-chapter jump target renders.
   // Tagged with its chapter so it is never applied to a different page.
-  const pendingScrollRef = useRef<{ chapter: number; off: number } | null>(null);
+  // `anchor` (an element id/name) wins over `off` (a 0..1 scroll fraction).
+  const pendingScrollRef = useRef<{ chapter: number; off?: number; anchor?: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoreDoneRef = useRef(false);
   // Saved position from the mount effect, applied by the restore effect once
@@ -244,11 +246,60 @@ export function ReaderView({ book, initialChapter, onBack }: {
     if (!pageReady) return;
     const el = scrollRef.current;
     if (!el) return;
-    const off = pending.off;
     pendingScrollRef.current = null;
+    if (pending.anchor != null) {
+      if (!scrollToAnchor(pending.anchor)) el.scrollTop = 0;
+      return;
+    }
     const max = Math.max(1, el.scrollHeight - el.clientHeight);
-    el.scrollTop = off * max;
+    el.scrollTop = (pending.off ?? 0) * max;
   }, [pageReady, chapterIndex]);
+
+  // Scroll the current page to the element a link fragment names (id, or the
+  // older <a name="...">). Returns false when there is no such element.
+  function scrollToAnchor(anchor: string): boolean {
+    const root = scrollRef.current;
+    if (!root || !anchor) return false;
+    const q = CSS.escape(anchor);
+    const target = root.querySelector(`[id="${q}"], a[name="${q}"]`);
+    if (!target) return false;
+    target.scrollIntoView({ block: "start" });
+    return true;
+  }
+
+  // Book links must never navigate the app's window (there is no way back).
+  // Web links open in the default browser; links to another part of the book
+  // jump to that chapter and spot; anything unresolvable is ignored.
+  function onContentClick(e: React.MouseEvent) {
+    const a = (e.target as Element | null)?.closest?.("a[href]");
+    if (!a) return;
+    e.preventDefault();
+    if (draggedRef.current) return; // the pointer-up of a page-turn swipe
+    if (turnBusyRef.current) return; // mid-slide the click lands on the hidden old page
+    const href = a.getAttribute("href") ?? "";
+    if (/^(https?:|mailto:)/i.test(href)) {
+      openUrl(href).catch((err) => console.error("could not open link", err));
+      return;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return; // other schemes: ignore
+    const hashAt = href.indexOf("#");
+    const path = hashAt >= 0 ? href.slice(0, hashAt) : href;
+    const anchor = hashAt >= 0 ? safeDecode(href.slice(hashAt + 1)) : "";
+    if (!path) {
+      scrollToAnchor(anchor);
+      return;
+    }
+    const target = resolveBookHref(chapters[chapterIndex]?.href ?? "", path);
+    const idx = chapters.findIndex((c) => safeDecode(c.href) === target);
+    if (idx < 0) return; // e.g. a front-matter page the reader does not show
+    if (idx === chapterIndex) {
+      if (!scrollToAnchor(anchor)) scrollRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    pendingScrollRef.current = { chapter: idx, anchor: anchor || undefined, off: 0 };
+    if (scrollRef.current) scrollRef.current.scrollTop = 0; // as jumpTo does
+    setChapterIndex(idx);
+  }
 
   // Persist reader settings.
   useEffect(() => { invokeSerial("set_setting", { key: "fontSize", value: String(fontSize) }).catch(() => {}); }, [fontSize]);
@@ -352,9 +403,12 @@ export function ReaderView({ book, initialChapter, onBack }: {
 
   // --- Drag-to-flip: a horizontal swipe turns the page like turning a book page. ---
   const claimedDrag = useRef(false);
+  // Set when a pointer-up ends a swipe, so the click that follows is ignored.
+  const draggedRef = useRef(false);
   function onPointerDown(e: React.PointerEvent) {
     dragStart.current = { x: e.clientX, y: e.clientY };
     claimedDrag.current = false;
+    draggedRef.current = false;
     setDragging(true);
   }
   function onPointerMove(e: React.PointerEvent) {
@@ -369,6 +423,7 @@ export function ReaderView({ book, initialChapter, onBack }: {
   function onPointerUp(e: React.PointerEvent) {
     const start = dragStart.current;
     if (start && claimedDrag.current) {
+      draggedRef.current = true;
       const dx = e.clientX - start.x;
       // Drag left → next chapter, drag right → previous chapter.
       if (dx <= -60) go(1);
@@ -447,6 +502,8 @@ export function ReaderView({ book, initialChapter, onBack }: {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
+          onClick={onContentClick}
+          onAuxClick={(e) => { if ((e.target as Element | null)?.closest?.("a[href]")) e.preventDefault(); }}
         >
           {loading ? (
             <div className="h-full flex flex-col items-center justify-center gap-3" style={{ color: "var(--text-muted)" }}>
@@ -590,4 +647,21 @@ function ToolButton({ label, disabled, onClick, children }: { label: string; dis
       {children}
     </button>
   );
+}
+
+/** Resolve a link inside a book (relative to the current chapter's archive path)
+ *  to an archive path comparable with the chapter list's hrefs. */
+function resolveBookHref(currentHref: string, link: string): string {
+  const decoded = safeDecode(link);
+  const parts = link.startsWith("/") ? [] : safeDecode(currentHref).split("/").slice(0, -1);
+  for (const seg of decoded.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join("/");
+}
+
+function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
 }

@@ -217,3 +217,9 @@ src-tauri/target/
 /dist/
 _rusttest/
 _wtest*.txt
+# Stray binaries (build output and installers never belong in the repo)
+*.exe
+*.res
+
+# Written by CI from the release tag
+src-tauri/ci-version.json

@@ -8,6 +8,8 @@
   "permissions": [
     "core:default",
     "dialog:allow-open",
-    "core:window:allow-destroy"
+    "core:window:allow-destroy",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
   ]
 }
